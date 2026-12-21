@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UniBus · Manarat International University</title>
+<meta name="description" content="Live bus tracking for Manarat International University: web app and Android apps for students, faculty, drivers and admins.">
+<style>
+  :root { --brand: #0d443e; --accent: #16a34a; --bg: #f1f7f5; --ink: #1d2b29; --muted: #5b6e6a; --card: #ffffff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; }
+  header { background: var(--brand); color: #fff; padding: 36px 20px 44px; text-align: center; }
+  header h1 { margin: 0 0 6px; font-size: 28px; }
+  header p { margin: 0; opacity: 0.9; }
+  main { max-width: 960px; margin: -26px auto 40px; padding: 0 16px; }
+  .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+  .card { background: var(--card); border-radius: 16px; padding: 22px; box-shadow: 0 6px 18px rgba(13, 68, 62, 0.10); display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { margin: 0; font-size: 19px; color: var(--brand); }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .tag { align-self: flex-start; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; background: #e3f4ec; color: var(--brand); padding: 4px 10px; border-radius: 999px; }
+  .btn { display: inline-block; text-align: center; text-decoration: none; background: var(--brand); color: #fff; font-weight: 700; padding: 12px 16px; border-radius: 12px; margin-top: auto; }
+  .btn.alt { background: #fff; color: var(--brand); border: 2px solid var(--brand); }
+  .btn:hover { filter: brightness(1.08); }
+  section.steps { background: var(--card); border-radius: 16px; padding: 22px; margin-top: 22px; box-shadow: 0 6px 18px rgba(13, 68, 62, 0.08); }
+  section.steps h2 { margin: 0 0 10px; font-size: 19px; color: var(--brand); }
+  section.steps ol { margin: 0; padding-left: 20px; }
+  section.steps li { margin: 6px 0; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 15px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #e3ebe9; vertical-align: top; }
+  th { color: var(--brand); }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 20px; }
+  code { background: #eef4f2; padding: 1px 6px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>UniBus</h1>
+  <p>Live bus tracking for Manarat International University</p>
+</header>
+
+<main>
+  <div class="grid">
+    <article class="card">
+      <span class="tag">Web app · any browser</span>
+      <h2>UniBus website</h2>
+      <p>Open it on your computer or phone browser. Log in with the email and password your admin gave you. Students can also register.</p>
+      <a class="btn" href="https://miu-transport.netlify.app/">Open the web app</a>
+    </article>
+
+    <article class="card">
+      <span class="tag">Android · students &amp; faculty</span>
+      <h2>UniBus student app</h2>
+      <p>See live buses, stops, waiting counts and arrival times. Install it on your phone.</p>
+      <a class="btn" href="https://github.com/abdul-jabbar-dev/miu_transport_server/releases/download/v1.5/UniBus-Student-1.5.apk">Download the student app</a>
+    </article>
+
+    <article class="card">
+      <span class="tag">Android · drivers &amp; admins</span>
+      <h2>UniBus driver app</h2>
+      <p>Start a trip, share the bus location, report traffic or a breakdown, and manage your schedule. Drivers need an account from the admin.</p>
+      <a class="btn" href="https://github.com/abdul-jabbar-dev/miu_transport_server/releases/download/v1.5/UniBus-Driver-1.5.apk">Download the driver app</a>
+    </article>
+  </div>
+
+  <section class="steps">
+    <h2>Who signs in where</h2>
+    <table>
+      <tr><th>Role</th><th>Use</th><th>How to get an account</th></tr>
+      <tr><td>Student / faculty</td><td>Student app or website</td><td>Register in the app or on the website, then log in</td></tr>
+      <tr><td>Driver</td><td>Driver app (or website)</td><td>Ask the transport office to make your account a driver</td></tr>
+      <tr><td>Admin</td><td>Website</td><td>Given by the transport office</td></tr>
+    </table>
+  </section>
+
+  <section class="steps">
+    <h2>Install the Android app</h2>
+    <ol>
+      <li>Open this page on your Android phone and tap the download button for your app.</li>
+      <li>When the file is downloaded, open it. If Android asks, allow installing from this source (your browser).</li>
+      <li>Open UniBus and log in with your account email and password.</li>
+    </ol>
+    <p style="color:var(--muted);font-size:14px;margin-top:12px">Apps are not on Google Play yet, so Android may warn about an unknown app. The file comes from the release page of this project.</p>
+  </section>
+</main>
+
+<footer>
+  Manarat International University · UniBus Tracker
+</footer>
+</body>
+</html>
