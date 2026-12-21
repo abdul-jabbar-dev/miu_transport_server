@@ -59,16 +59,21 @@ async function profileFor(claims) {
 }
 
 /** Token -> {id, name, role}. Throws if the token is not valid. */
+const badLogin = (message) => Object.assign(new Error(message), { badLogin: true });
+
 export async function authenticate(token) {
-  if (!token) throw new Error('no token');
+  if (!token) throw badLogin('no token');
   if (!useSupabase) {
-    const p = jwt.verify(token, JWT_SECRET);
+    let p;
+    try { p = jwt.verify(token, JWT_SECRET); } catch (e) { throw badLogin(e.message); }
     return { id: p.sub, role: p.role, name: p.name };
   }
   const hit = cache.get(token);
   if (hit && hit.until > Date.now()) return hit.user;
   const { data, error } = await supabase.auth.getClaims(token);
-  if (error || !data?.claims?.sub) throw new Error(error?.message || 'invalid token');
+  // Supabase being unreachable says nothing about the token.
+  if (error && (error.name === 'AuthRetryableFetchError' || error.status >= 500)) throw new Error(error.message);
+  if (error || !data?.claims?.sub) throw badLogin(error?.message || 'invalid token');
   const user = await profileFor(data.claims);
   if (cache.size > 2000) cache.clear();
   cache.set(token, { user, until: Math.min(Date.now() + 60_000, data.claims.exp * 1000) });
@@ -87,7 +92,8 @@ export function requireAuth(roles) {
     } catch (e) {
       console.warn(`[auth] ${req.method} ${req.path} rejected: ${e.message}`);
       if (e.expose) return res.status(403).json({ error: e.message });
-      return res.status(401).json({ error: 'Invalid or expired token' });
+      if (e.badLogin) return res.status(401).json({ error: 'Invalid or expired token' });
+      return res.status(503).json({ error: 'The server is busy. Please try again.' });
     }
     next();
   };

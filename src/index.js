@@ -18,7 +18,11 @@ installConsoleCapture();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
-const origins =  process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : true;
+// Browsers may call the API only from these sites (native apps send no origin). CORS_ORIGIN (comma separated)
+// adds to the list. With neither NODE_ENV=production nor CORS_ORIGIN, that is in development, any origin may.
+const PRODUCTION_ORIGINS = ['https://miu-transport.netlify.app', 'https://miu-transport-server.onrender.com', 'https://localhost', 'capacitor://localhost'];
+const extraOrigins = (process.env.CORS_ORIGIN || '').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
+const origins = extraOrigins.length || process.env.NODE_ENV === 'production' ? [...new Set([...PRODUCTION_ORIGINS, ...extraOrigins])] : true;
 
 const app = express();
 app.set('trust proxy', 1);
@@ -64,8 +68,9 @@ io.use(async (socket, next) => {
   try {
     socket.data.user = await authenticate(socket.handshake.auth?.token);
     next();
-  } catch {
-    next(new Error('unauthorized'));
+  } catch (e) {
+    // 'unauthorized' logs the person out, so it is only for a login that really is bad.
+    next(new Error(e.badLogin || e.expose ? 'unauthorized' : 'unavailable'));
   }
 });
 
