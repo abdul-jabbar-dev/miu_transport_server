@@ -19,6 +19,15 @@ async function postgres() {
   await pool.query('SELECT routes.direction, stops.via, users.phone, dispatches.plan, buses.status, buses.status_at, buses.icon, buses.audience, buses.default_route_id, buses.default_driver_id, dispatches.paused_at, dispatches.end_reason FROM routes, stops, users, buses, trip_log, stop_log, dispatches, notices, trip_path, trip_events LIMIT 0').catch((e) => {
     throw new Error(`Cannot use the Postgres database (${e.message}). Run "npm run db:setup", or start with "npm run dev", which does it for you.`);
   });
+  // Columns added after the first release are added here, when the server starts, so that a new version does not wait for
+  // someone to run "npm run db:setup". Each statement is safe to repeat; a failure is logged and the server goes on.
+  for (const sql of [
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS developer BOOLEAN NOT NULL DEFAULT FALSE',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS faculty BOOLEAN NOT NULL DEFAULT FALSE',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS student_id TEXT',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT',
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_student_id ON users(student_id) WHERE student_id IS NOT NULL',
+  ]) await pool.query(sql).catch((e) => console.error('[db] could not update the tables:', e.message));
   const query = (sql, params) => pool.query(toPg(sql), params);
   return {
     all: async (sql, ...p) => (await query(sql, p)).rows,
