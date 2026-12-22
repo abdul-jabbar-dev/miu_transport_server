@@ -416,5 +416,10 @@ export function busForDriver(userId) {
   return buses.find((b) => b.driver_id === userId);
 }
 
+/** The bus this request is about: the driver's own, or for the debug driver any bus it names. */
+export function busFor(user, busId) {
+  return (user.developer && busId ? buses.find((b) => b.id === Number(busId)) : null) ?? busForDriver(user.id);
+}
+
 await reload();
 for (const d of active.values()) await restore(d);

@@ -43,6 +43,21 @@ async function insertNew(table, columns, rows) {
     ...rows.flatMap((r) => columns.map((c) => r[c])));
 }
 
+/**
+ * Live first: the newest position alone, while older ones still wait on the phone (weak internet, or a long backlog).
+ * It moves the bus on the map at once and stores nothing: the same position comes again later with the backlog,
+ * which is then stored as usual. Returns the view to broadcast (or null) and the driver's trip now.
+ */
+export async function live(driverId, fix, sentAt) {
+  const now = Date.now();
+  const trip = tripOfDriver(driverId);
+  if (!trip || Number(trip.id) !== fix.trip || !validFix(fix) || !Number.isSafeInteger(fix.ts)) return { view: null, trip: trip?.id ?? null };
+  const busId = Number(trip.bus_id);
+  const at = Math.min(fix.ts + (Number.isFinite(sentAt) ? now - sentAt : 0), now);
+  const view = activeTrip(busId)?.id === fix.trip && at > lastSeen(busId) ? ingest(busId, fix, at) : null;
+  return { view, trip: trip.id };
+}
+
 /** Returns the views to broadcast and the driver's trip now (null: nothing to share any more). */
 export async function sync(driverId, items, sentAt) {
   const now = Date.now();

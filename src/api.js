@@ -1,11 +1,13 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { all, get, run, isDuplicate } from './db.js';
+import { rateLimit } from 'express-rate-limit';
+import { all, get, run, isDuplicate, isPg } from './db.js';
 import { signToken, requireAuth, forgetSessions, createAccount, useSupabase, SUPABASE_URL, SUPABASE_KEY } from './auth.js';
-import { snapshot, busForDriver, reload, estimate, activeTrip, resetBus, closeTrip, makePlan, numberStops, isCustom, parsePlan, setStatus, setPaused, reopen, stopsFor, hasStop, setReport } from './tracking.js';
+import { snapshot, busForDriver, busFor, reload, estimate, activeTrip, resetBus, closeTrip, makePlan, numberStops, isCustom, parsePlan, setStatus, setPaused, reopen, stopsFor, hasStop, setReport } from './tracking.js';
 import { setWaiting, waitingAt } from './waiting.js';
-import { sync, MAX_ITEMS } from './sync.js';
+import * as riders from './riders.js';
+import { sync, live, MAX_ITEMS } from './sync.js';
 import { roadPath, roadSoon, isCurrent, withVia, waypoints } from './roads.js';
 import { haversine, CAMPUS } from './geo.js';
 import { addLog, getLogs, clearLogs } from './logs.js';
@@ -75,7 +77,7 @@ api.post('/auth/login', localOnly, async (req, res) => {
   if (!d) return;
   const row = await get('SELECT * FROM users WHERE email = ?', d.email);
   if (!row?.password_hash || !bcrypt.compareSync(d.password, row.password_hash)) return res.status(401).json({ error: 'Wrong email or password' });
-  const user = { id: row.id, name: row.name, role: row.role };
+  const user = { id: row.id, name: row.name, role: row.role, developer: !!row.developer };
   res.json({ token: signToken(user), user });
 });
 
@@ -88,7 +90,14 @@ async function lastEnded(driverId) {
 }
 
 api.get('/me', anyUser, async (req, res) => {
-  const out = { ...req.user };
+  const out = { ...req.user, developer: !!req.user.developer };
+  // The type (student or faculty) is set by an admin, so it is read fresh and never trusted from the phone.
+  const row = await get('SELECT * FROM users WHERE id = ?', req.user.id);
+  out.faculty = !!row?.faculty;
+  out.email = row?.email ?? null;
+  out.phone = row?.phone ?? null;
+  out.studentId = row?.student_id ?? null;
+  out.avatarUrl = row?.avatar_url ?? null;
   if (req.user.role === 'driver') {
     out.bus = busForDriver(req.user.id) || null;
     const usual = snapshot().find((b) => b.defaultDriverId === req.user.id);
@@ -97,6 +106,25 @@ api.get('/me', anyUser, async (req, res) => {
     out.resume = last ? { id: last.id, routeName: last.route_name, busName: last.bus_name, endedAt: last.ended_at } : null;
   }
   res.json(out);
+});
+
+// What a person says about themselves. A student must have an ID, faculty must have a phone number; a picture address (https) is optional.
+// The ID is shown to everyone on the bus and at the stop, so one ID belongs to one account.
+const ID = /^[A-Z0-9-]{4,20}$/;
+api.patch('/me', requireAuth(['student']), async (req, res) => {
+  const d = parse(z.object({
+    studentId: z.string().trim().toUpperCase().regex(ID, 'Enter your ID, for example 2630CSE50466').optional(),
+    phone: z.string().trim().regex(/^\+?[\d -]{6,20}$/, 'Enter a valid phone number').optional(),
+    avatarUrl: z.union([z.literal(''), z.string().trim().max(300).regex(/^https:\/\/\S{3,}$/, 'The picture address must start with https://')]).optional(),
+  }), req.body, res);
+  if (!d) return;
+  const row = await get('SELECT * FROM users WHERE id = ?', req.user.id);
+  const studentId = d.studentId ?? row.student_id, phone = d.phone ?? row.phone;
+  if (!row.faculty && !studentId) return res.status(400).json({ error: 'Enter your student ID' });
+  if (row.faculty && !phone) return res.status(400).json({ error: 'Enter your phone number' });
+  if (d.studentId && (await get('SELECT id FROM users WHERE student_id = ? AND id <> ?', d.studentId, req.user.id))) return res.status(409).json({ error: 'This ID is already used by another account' });
+  await run('UPDATE users SET student_id = ?, phone = ?, avatar_url = ? WHERE id = ?', studentId ?? null, phone ?? null, d.avatarUrl === undefined ? row.avatar_url : d.avatarUrl || null, req.user.id);
+  res.json({ ok: true });
 });
 
 async function roadSoonAndNotify(pts, req) {
@@ -243,7 +271,8 @@ api.delete('/admin/logs', admin, (_req, res) => {
 // ---------- admin: users ----------
 const roleSchema = z.enum(['driver', 'admin', 'student']);
 
-api.get('/admin/users', admin, async (_req, res) => res.json(await all('SELECT id,name,email,role,phone FROM users ORDER BY id')));
+// SELECT *: a database that has not got the `faculty` column yet (run npm run db:setup) must still list its users.
+api.get('/admin/users', admin, async (_req, res) => res.json((await all('SELECT * FROM users ORDER BY id')).map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone, faculty: !!u.faculty, studentId: u.student_id ?? null }))));
 
 api.post('/admin/users', admin, async (req, res) => {
   const d = parse(registerSchema.extend({ role: roleSchema, phone: phone.optional() }), req.body, res);
@@ -265,11 +294,14 @@ api.post('/admin/users', admin, async (req, res) => {
 });
 
 api.patch('/admin/users/:id', admin, async (req, res) => {
-  const d = parse(z.object({ role: roleSchema.optional(), phone: phone.optional() }), req.body, res);
+  const d = parse(z.object({ role: roleSchema.optional(), phone: phone.optional(), faculty: z.boolean().optional() }), req.body, res);
   if (!d) return;
-  if (d.role && Number(req.params.id) === req.user.id) return res.status(400).json({ error: "You can't change your own role" });
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1 || !(await get('SELECT id FROM users WHERE id = ?', id))) return res.status(404).json({ error: 'User not found' });
+  if (d.role && id === req.user.id) return res.status(400).json({ error: "You can't change your own role" });
   if (d.role) await run('UPDATE users SET role = ? WHERE id = ?', d.role, req.params.id);
   if (d.phone !== undefined) await run('UPDATE users SET phone = ? WHERE id = ?', d.phone || null, req.params.id);
+  if (d.faculty !== undefined) await run('UPDATE users SET faculty = ? WHERE id = ?', isPg ? d.faculty : Number(d.faculty), req.params.id);
   await changed(req);
   res.json({ ok: true });
 });
@@ -492,7 +524,8 @@ api.post('/driver/trips', requireAuth(['driver']), async (req, res) => {
   const d = parse(z.object({ route_id: z.number().int(), bus_id: z.number().int(), direction: directionSchema }), req.body, res);
   if (!d) return;
   const now = snapshot().find((b) => b.busId === d.bus_id);
-  if (now?.online && now.driverId !== req.user.id) return res.status(409).json({ error: 'Another driver is using this bus' });
+  if (req.user.developer) { if (now?.trip && now.driverId !== req.user.id) req.app.get('io')?.emit('bus:update', closeTrip(d.bus_id, 'developer')); } // the debug driver takes any bus
+  else if (now?.online && now.driverId !== req.user.id) return res.status(409).json({ error: 'Another driver is using this bus' });
   await createTrip(req, res, { ...d, driver_id: req.user.id, audience: now?.audience ?? 'all', note: '', self: true });
 });
 
@@ -516,7 +549,7 @@ api.post('/driver/resume', requireAuth(['driver']), async (req, res) => {
 api.post('/driver/pause', requireAuth(['driver']), async (req, res) => {
   const d = parse(z.object({ paused: z.boolean() }), req.body, res);
   if (!d) return;
-  const bus = busForDriver(req.user.id);
+  const bus = busFor(req.user, req.headers['x-bus-id']);
   const v = bus && (await setPaused(bus.id, d.paused));
   if (!v) return res.status(409).json({ error: 'No trip is running' });
   req.app.get('io')?.emit('bus:update', v);
@@ -533,6 +566,33 @@ api.post('/waiting', requireAuth(['student']), (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- "I am waiting here" with automatic boarding (see riders.js) ----------
+const hereSchema = z.object({
+  ...coordinates,
+  profile: z.object({ name: z.string().max(60).optional(), studentId: z.string().max(20).optional(), faculty: z.boolean().optional() }).optional(),
+  waiting: z.boolean().default(true), // false: only watching for the bus, not asking to be counted as waiting
+});
+api.post('/here', requireAuth(['student']), async (req, res) => {
+  const d = parse(hereSchema, req.body, res);
+  if (!d) return;
+  const known = riders.mine(req.user.id);
+  const row = await get('SELECT * FROM users WHERE id = ?', req.user.id);
+  const faculty = !!row?.faculty; // the admin decides, not the phone
+  const email = known?.email ?? (await get('SELECT email FROM users WHERE id = ?', req.user.id))?.email ?? null;
+  const out = riders.update({ id: req.user.id, name: req.user.name, email, profile: { ...d.profile, studentId: row?.student_id ?? d.profile?.studentId, avatarUrl: row?.avatar_url, phone: row?.phone, faculty }, wants: d.waiting }, d, snapshot());
+  res.json({ ...out, ...riders.summary() });
+});
+api.delete('/here', requireAuth(['student']), (req, res) => { riders.remove(req.user.id); res.json({ ok: true }); });
+api.post('/here/missed', requireAuth(['student']), (req, res) => res.json({ ok: riders.missed(req.user.id), ...riders.summary() }));
+api.get('/here', requireAuth(['student']), (req, res) => {
+  const r = riders.mine(req.user.id);
+  res.json({ active: !!r, wants: !!r?.wants, state: r?.state ?? null, busId: r?.busId ?? null, ...riders.summary() });
+});
+// Names and IDs are public; e-mail and positions only for the driver and the admin.
+api.get('/riders', anyUser, (req, res) => {
+  res.json({ ...riders.summary(), ...(['driver', 'admin'].includes(req.user.role) ? { people: riders.detail() } : {}) });
+});
+
 api.post('/driver/sync', requireAuth(['driver']), async (req, res) => {
   const d = parse(z.object({ sentAt: z.number(), items: z.array(z.any()).max(MAX_ITEMS) }), req.body, res);
   if (!d) return;
@@ -541,10 +601,18 @@ api.post('/driver/sync', requireAuth(['driver']), async (req, res) => {
   res.json({ ok: true, trip });
 });
 
+api.post('/driver/live', requireAuth(['driver']), rateLimit({ windowMs: 1000, limit: 3, keyGenerator: (r) => String(r.user?.id ?? r.ip) }), async (req, res) => {
+  const d = parse(z.object({ sentAt: z.number(), fix: z.object({ trip: z.number().int(), lat: z.number(), lng: z.number(), ts: z.number().int(), speed: z.number().nullish(), heading: z.number().nullish(), accuracy: z.number().nullish() }) }), req.body, res);
+  if (!d) return;
+  const { view, trip } = await live(req.user.id, d.fix, d.sentAt);
+  if (view) req.app.get('io')?.emit('bus:update', view);
+  res.json({ ok: true, trip });
+});
+
 api.post('/driver/report', requireAuth(['driver']), async (req, res) => {
   const d = parse(z.object({ kind: z.enum(['jam', 'late', 'accident']).nullable() }), req.body, res);
   if (!d) return;
-  const bus = busForDriver(req.user.id);
+  const bus = busFor(req.user, req.headers['x-bus-id']);
   const view = bus && setReport(bus.id, d.kind);
   if (!view) return res.status(409).json({ error: 'There is no trip to report about' });
   req.app.get('io')?.emit('bus:update', view);
@@ -554,7 +622,7 @@ api.post('/driver/report', requireAuth(['driver']), async (req, res) => {
 api.post('/driver/status', requireAuth(['driver']), async (req, res) => {
   const d = parse(z.object({ status: statusSchema }), req.body, res);
   if (!d) return;
-  const bus = busForDriver(req.user.id);
+  const bus = busFor(req.user, req.headers['x-bus-id']);
   if (!bus) return res.status(409).json({ error: 'Choose your ride first' });
   req.app.get('io')?.emit('bus:update', await setStatus(bus.id, d.status));
   res.json({ ok: true });

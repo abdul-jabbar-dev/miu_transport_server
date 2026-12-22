@@ -116,6 +116,14 @@ UPDATE stops SET lat = 23.87788, lng = 90.31235 WHERE id IN (
   WHERE r.direction = 'incoming' AND s.seq = (SELECT MAX(seq) FROM stops WHERE route_id = r.id));
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
+-- A student's ID (such as 2630CSE50466) and an optional picture address (https). Each ID belongs to one account.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS student_id TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_student_id ON users(student_id) WHERE student_id IS NOT NULL;
+-- The debug driver: may do and see what an admin can, and has Tester mode (made-up GPS) in the driver app.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS developer BOOLEAN NOT NULL DEFAULT FALSE;
+-- Faculty or staff (a student account with a special type). Only an admin changes it.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS faculty BOOLEAN NOT NULL DEFAULT FALSE;
 -- What one trip really does: JSON {custom, note, audience, stops:[{id,name,lat,lng,via,at}]} in travel order.
 ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS plan TEXT;
 CREATE INDEX IF NOT EXISTS idx_dispatch_start ON dispatches(start_at);

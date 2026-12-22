@@ -12,7 +12,7 @@ const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('he
 if (!useSupabase && !process.env.JWT_SECRET) console.warn('[auth] JWT_SECRET not set: using a random secret (sessions reset on restart)');
 
 export function signToken(user) {
-  return jwt.sign({ sub: user.id, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: '7d' });
+  return jwt.sign({ sub: user.id, role: user.role, name: user.name, developer: !!user.developer }, JWT_SECRET, { expiresIn: '7d' });
 }
 
 const supabase = useSupabase
@@ -42,7 +42,8 @@ export async function createAccount(name, email, password) {
 
 /** The profile for a Supabase account, created as a STUDENT on first sight. */
 async function profileFor(claims) {
-  const find = () => get('SELECT id, name, role FROM users WHERE auth_id = ?', claims.sub);
+  // SELECT *: a database that has not got the `developer` column yet (run npm run db:setup) must still let everybody in.
+  const find = async () => { const r = await get('SELECT * FROM users WHERE auth_id = ?', claims.sub); return r && { id: r.id, name: r.name, role: r.role, developer: !!r.developer }; };
   const existing = await find();
   if (existing) return existing;
   const email = String(claims.email || `${claims.sub}@no-email`).toLowerCase();
@@ -66,7 +67,7 @@ export async function authenticate(token) {
   if (!useSupabase) {
     let p;
     try { p = jwt.verify(token, JWT_SECRET); } catch (e) { throw badLogin(e.message); }
-    return { id: p.sub, role: p.role, name: p.name };
+    return { id: p.sub, role: p.role, name: p.name, developer: !!p.developer };
   }
   const hit = cache.get(token);
   if (hit && hit.until > Date.now()) return hit.user;
@@ -87,7 +88,7 @@ export function requireAuth(roles) {
     if (!token) return res.status(401).json({ error: 'Login required' });
     try {
       const user = await authenticate(token);
-      if (roles && !roles.includes(user.role)) return res.status(403).json({ error: 'Not allowed' });
+      if (roles && !roles.includes(user.role) && !user.developer) return res.status(403).json({ error: 'Not allowed' });
       req.user = user;
     } catch (e) {
       console.warn(`[auth] ${req.method} ${req.path} rejected: ${e.message}`);

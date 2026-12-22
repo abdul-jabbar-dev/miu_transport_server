@@ -32,7 +32,7 @@ async function sqlite() {
   lite.pragma('journal_mode = WAL');
   lite.pragma('foreign_keys = ON');
   lite.exec(fs.readFileSync(path.join(dir, 'schema.sqlite.sql'), 'utf8'));
-  for (const [table, column, type = 'TEXT'] of [['users', 'auth_id'], ['routes', 'direction'], ['stops', 'via'], ['users', 'phone'], ['dispatches', 'plan'], ['buses', 'status'], ['buses', 'status_at', 'INTEGER'], ['buses', 'icon'], ['buses', 'audience'], ['dispatches', 'paused_at', 'INTEGER'], ['dispatches', 'end_reason']]) {
+  for (const [table, column, type = 'TEXT'] of [['users', 'auth_id'], ['routes', 'direction'], ['stops', 'via'], ['users', 'phone'], ['users', 'student_id'], ['users', 'avatar_url'], ['users', 'developer', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'faculty', 'INTEGER NOT NULL DEFAULT 0'], ['dispatches', 'plan'], ['buses', 'status'], ['buses', 'status_at', 'INTEGER'], ['buses', 'icon'], ['buses', 'audience'], ['dispatches', 'paused_at', 'INTEGER'], ['dispatches', 'end_reason']]) {
     const exists = lite.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
     if (!exists) lite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
@@ -53,6 +53,7 @@ async function sqlite() {
     SELECT s.id FROM stops s JOIN routes r ON r.id = s.route_id
     WHERE r.direction = 'incoming' AND s.seq = (SELECT MAX(seq) FROM stops WHERE route_id = r.id))`);
   lite.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_auth ON users(auth_id)');
+  lite.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_student_id ON users(student_id) WHERE student_id IS NOT NULL');
   const statements = new Map();
   const prepare = (sql) => statements.get(sql) || statements.set(sql, lite.prepare(sql)).get(sql);
   return {
